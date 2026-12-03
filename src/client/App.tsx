@@ -6,6 +6,9 @@ import type {
   MetroLineId,
   WardCluster,
 } from '@shared/types';
+import { PUNE_METRO_LINES } from '@shared/puneMetro';
+import { computeWardClusters } from '@shared/puneWards';
+import { buildHeuristicAnalysis } from '@shared/heuristicPlanner';
 import { PriorityMap } from './components/PriorityMap';
 import { PlannerPanel } from './components/PlannerPanel';
 
@@ -27,12 +30,18 @@ export default function App() {
 
   useEffect(() => {
     fetch('/api/health')
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error('Health check unavailable');
+        return r.json();
+      })
       .then((d) => setGeminiReady(Boolean(d.geminiConfigured)))
       .catch(() => setGeminiReady(false));
 
     fetch('/api/mobility-data')
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error('API unavailable');
+        return r.json();
+      })
       .then((data: { wards: WardCluster[]; metroLines: MetroLine[] }) => {
         setWards(data.wards);
         setMetroLines(data.metroLines);
@@ -40,7 +49,15 @@ export default function App() {
           setSelectedWard(data.wards[0]);
         }
       })
-      .catch((err) => setError(`Failed to load Pune mobility dataset: ${String(err)}`));
+      .catch(() => {
+        // Static hosting fallback (e.g. GitHub Pages)
+        const localWards = computeWardClusters(PUNE_METRO_LINES);
+        setWards(localWards);
+        setMetroLines(PUNE_METRO_LINES);
+        if (localWards.length > 0) {
+          setSelectedWard(localWards[0]);
+        }
+      });
   }, []);
 
   const filteredWards = useMemo(() => {
@@ -70,8 +87,13 @@ export default function App() {
       }
       const data = (await res.json()) as CorridorAnalysisResponse;
       setAnalysis(data);
-    } catch (err) {
-      setError(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      const ward = wards.find((w) => w.id === wardId);
+      if (ward) {
+        setAnalysis(buildHeuristicAnalysis(ward, metroLines));
+      } else {
+        setError(`Ward '${wardId}' not found`);
+      }
     } finally {
       setIsAnalyzing(false);
     }
